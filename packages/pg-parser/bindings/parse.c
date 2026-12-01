@@ -183,3 +183,22 @@ void free_scan_result(PgScanResult *result) {
   free(result->tokens);
   free(result);
 }
+
+// --- Split ---
+//
+// Returns libpg_query's own PgQuerySplitResult on the heap. Field order is ABI:
+// JS reads it by byte offset (stmts 0, n_stmts 4, stderr_buffer 8, error 12),
+// and each PgQuerySplitStmt as stmt_location 0, stmt_len 4.
+
+EXPORT("split_sql")
+PgQuerySplitResult *split_sql(char *sql, int32_t with_parser) {
+  PgQuerySplitResult *result = (PgQuerySplitResult *)malloc(sizeof(PgQuerySplitResult));
+  *result = with_parser ? pg_query_split_with_parser(sql) : pg_query_split_with_scanner(sql);
+  return result;
+}
+
+EXPORT("free_split_result")
+void free_split_result(PgQuerySplitResult *result) {
+  pg_query_free_split_result(*result);
+  free(result);
+}

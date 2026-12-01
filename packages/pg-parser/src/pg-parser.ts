@@ -13,10 +13,13 @@ import type {
   ParseResult,
   PgParserModule,
   ScanToken,
+  SplitOptions,
+  SplitStatement,
   SupportedVersion,
   WrappedDeparseResult,
   WrappedParseResult,
   WrappedScanResult,
+  WrappedSplitResult,
 } from './types/index.js';
 import { isSupportedVersion } from './util.js';
 
@@ -381,6 +384,59 @@ export class PgParser<Version extends SupportedVersion = 17> {
       return { tokens, error: undefined };
     } finally {
       module._free_scan_result(resultPtr);
+    }
+  }
+
+  /**
+   * Splits the given SQL string into statements without returning their ASTs.
+   *
+   * Each statement has a byte `location` and `length` in the input, like
+   * `stmt_location` and `stmt_len` from `parse()`: a statement starts right
+   * after the previous `;`, so it includes leading whitespace and comments,
+   * and its length excludes the `;`.
+   */
+  async split(
+    sql: string,
+    { mode = 'parser' }: SplitOptions = {}
+  ): Promise<WrappedSplitResult> {
+    const module = await this.#module;
+
+    const sqlBytes = textEncoder.encode(sql);
+    const sqlPtr = module._malloc(sqlBytes.length + 1);
+    module.HEAP8.set(sqlBytes, sqlPtr);
+    module.HEAP8[sqlPtr + sqlBytes.length] = 0;
+
+    const resultPtr = module._split_sql(sqlPtr, mode === 'parser' ? 1 : 0);
+    module._free(sqlPtr);
+
+    if (!resultPtr) {
+      throw new Error('split failed: null result pointer');
+    }
+
+    try {
+      // PgQuerySplitResult: stmts(4) + n_stmts(4) + stderr_buffer(4) + error(4)
+      const stmtsPtr = module.getValue(resultPtr, 'i32');
+      const nStmts = module.getValue(resultPtr + 4, 'i32');
+      const errorPtr = module.getValue(resultPtr + 12, 'i32');
+
+      if (errorPtr) {
+        const error = await this.#parsePgQueryError(errorPtr);
+        return { statements: undefined, error };
+      }
+
+      const statements: SplitStatement[] = [];
+      for (let i = 0; i < nStmts; i++) {
+        // PgQuerySplitStmt: stmt_location(4) + stmt_len(4)
+        const stmtPtr = module.getValue(stmtsPtr + i * 4, 'i32');
+        statements.push({
+          location: module.getValue(stmtPtr, 'i32'),
+          length: module.getValue(stmtPtr + 4, 'i32'),
+        });
+      }
+
+      return { statements, error: undefined };
+    } finally {
+      module._free_split_result(resultPtr);
     }
   }
 

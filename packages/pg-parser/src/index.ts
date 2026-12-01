@@ -13,6 +13,9 @@ export type {
   Node,
   ParseResult,
   ScanToken,
+  SplitMode,
+  SplitOptions,
+  SplitStatement,
   SupportedVersion,
   WrappedDeparseError,
   WrappedDeparseResult,
@@ -23,6 +26,9 @@ export type {
   WrappedScanError,
   WrappedScanResult,
   WrappedScanSuccess,
+  WrappedSplitError,
+  WrappedSplitResult,
+  WrappedSplitSuccess,
 } from './types/index.js';
 export {
   getSupportedVersions,
