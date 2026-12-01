@@ -7,6 +7,11 @@ export {
   type ScanErrorDetails,
   type ScanErrorType,
 } from './errors.js';
+export {
+  createOffsetMapper,
+  type LineColumn,
+  type OffsetMapper,
+} from './offsets.js';
 export * from './pg-parser.js';
 export type {
   KeywordKind,

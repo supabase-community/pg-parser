@@ -241,7 +241,7 @@ Each `ScanToken` has the following properties:
   - `'type_func_name'`: A keyword reserved in certain contexts (can be used as a type or function name)
   - `'reserved'`: A fully reserved keyword (cannot be used as an identifier)
 
-> **Note:** `start` and `end` are byte offsets, not character offsets. For ASCII-only SQL they are the same, but for multi-byte UTF-8 characters (e.g. emoji, CJK) byte offsets will differ from character positions.
+> **Note:** `start` and `end` are byte offsets, not character offsets. For ASCII-only SQL they are the same, but for multi-byte UTF-8 characters (e.g. emoji, CJK) byte offsets will differ from character positions. Use [`createOffsetMapper()`](#createoffsetmapper) to convert them to string indices.
 
 #### Modifying the AST
 
@@ -543,6 +543,32 @@ switch (type) {
     break;
 }
 ```
+
+#### `createOffsetMapper()`
+
+Positions from a successful `parse()` or `scan()` are UTF-8 byte offsets: `stmt_location` and `stmt_len` on each statement, `location` on nodes, and `start` and `end` on tokens. JavaScript strings are indexed in UTF-16 code units, so these offsets don't line up with `sql.slice()` once the SQL contains a non-ASCII character. (`ParseError.position` and `ScanError.position` are already character positions.)
+
+`createOffsetMapper()` converts byte offsets to string indices, and to 1-based lines and columns. Create one mapper per SQL string and reuse it for every offset in that string.
+
+```typescript
+import {
+  PgParser,
+  createOffsetMapper,
+  unwrapScanResult,
+} from '@supabase/pg-parser';
+
+const parser = new PgParser();
+const sql = "select 'héllo', 42;";
+const tokens = await unwrapScanResult(parser.scan(sql));
+const token = tokens.find((t) => t.text === '42'); // start: 17, end: 19
+
+const offsets = createOffsetMapper(sql);
+offsets.toIndex(token.start); // 16
+sql.slice(offsets.toIndex(token.start), offsets.toIndex(token.end)); // '42'
+offsets.toLineColumn(token.start); // { line: 1, column: 17 }
+```
+
+An offset inside a multi-byte character maps to the start of that character, and an offset at or past the end of the input maps to `sql.length`. Columns count UTF-16 code units.
 
 ## Bundle size
 
