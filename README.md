@@ -243,6 +243,27 @@ Each `ScanToken` has the following properties:
 
 > **Note:** `start` and `end` are byte offsets, not character offsets. For ASCII-only SQL they are the same, but for multi-byte UTF-8 characters (e.g. emoji, CJK) byte offsets will differ from character positions.
 
+### `split()` method
+
+To find statement boundaries without building ASTs, use the `split()` method:
+
+```typescript
+const sql = 'SELECT 1; SELECT 2';
+const result = await parser.split(sql);
+// { statements: [{ location: 0, length: 8 }, { location: 9, length: 9 }], error: undefined }
+```
+
+Each statement has a `location` and `length` in bytes, like `stmt_location` and `stmt_len` from `parse()`. A statement starts right after the previous `;`, so it includes leading whitespace and comments, and its length excludes the `;`.
+
+`split()` accepts an `options` object with a `mode`:
+
+- `'parser'` (default): uses the full Postgres grammar, so a `;` inside a `BEGIN ATOMIC` function body or a multi-action rule is not treated as a boundary. If the SQL doesn't parse, the result contains a `ParseError` instead.
+- `'scanner'`: only tokenizes, so it also splits SQL that doesn't parse, for example to parse each statement on its own and report the one that fails. It treats every `;` outside parentheses as a boundary and skips a statement that contains no keyword.
+
+```typescript
+const { statements } = await parser.split(sql, { mode: 'scanner' });
+```
+
 #### Modifying the AST
 
 One of the most useful applications of deparse is modifying SQL programmatically. You can parse a query, modify the AST, and then deparse it back into SQL:

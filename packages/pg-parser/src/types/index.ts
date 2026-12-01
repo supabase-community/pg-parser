@@ -99,3 +99,37 @@ export type WrappedScanError = {
 };
 
 export type WrappedScanResult = WrappedScanSuccess | WrappedScanError;
+
+export interface SplitStatement {
+  /** Start byte offset of the statement in the input (0-based, inclusive) */
+  location: number;
+  /** Length of the statement in bytes, without the terminating semicolon */
+  length: number;
+}
+
+export type SplitMode = 'parser' | 'scanner';
+
+export type SplitOptions = {
+  /**
+   * `'parser'` (default) uses the full Postgres grammar, so a `;` inside a
+   * `BEGIN ATOMIC` body or a multi-action rule is not a boundary. It fails
+   * when the SQL does not parse.
+   *
+   * `'scanner'` only tokenizes, so it also splits SQL that does not parse.
+   * It treats every `;` outside parentheses as a boundary and skips a
+   * statement that contains no keyword.
+   */
+  mode?: SplitMode;
+};
+
+export type WrappedSplitSuccess = {
+  statements: SplitStatement[];
+  error: undefined;
+};
+
+export type WrappedSplitError = {
+  statements: undefined;
+  error: ParseError;
+};
+
+export type WrappedSplitResult = WrappedSplitSuccess | WrappedSplitError;
