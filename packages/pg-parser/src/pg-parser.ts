@@ -51,6 +51,7 @@ export class PgParser<Version extends SupportedVersion = 17> {
   readonly version: Version;
 
   #module: Promise<MainModule<Version>>;
+  #loadedModule: MainModule<Version> | undefined;
 
   /**
    * Creates a new PgParser instance with the given options.
@@ -60,7 +61,10 @@ export class PgParser<Version extends SupportedVersion = 17> {
       throw new Error(`unsupported version: ${version}`);
     }
 
-    this.#module = this.#init(version);
+    this.#module = this.#init(version).then((module) => {
+      this.#loadedModule = module;
+      return module;
+    });
     this.ready = this.#module.then();
     this.version = version as Version;
   }
@@ -72,6 +76,20 @@ export class PgParser<Version extends SupportedVersion = 17> {
   async getHeapSize(): Promise<number> {
     const module = await this.#module;
     return module.HEAP8.length;
+  }
+
+  /**
+   * Returns the loaded WASM module for the synchronous methods.
+   *
+   * @throws If `ready` has not resolved yet.
+   */
+  #requireLoadedModule(method: string) {
+    if (!this.#loadedModule) {
+      throw new Error(
+        `${method}() called before the parser was ready: await parser.ready first`
+      );
+    }
+    return this.#loadedModule;
   }
 
   /**
@@ -127,9 +145,20 @@ export class PgParser<Version extends SupportedVersion = 17> {
   /**
    * Parses the given SQL string to a Postgres AST.
    */
-  async parse(sql: string) {
-    const module = await this.#module;
+  async parse(sql: string): Promise<WrappedParseResult<Version>> {
+    return this.#parse(await this.#module, sql);
+  }
 
+  /**
+   * Synchronous version of `parse()`.
+   *
+   * @throws If called before `ready` has resolved.
+   */
+  parseSync(sql: string): WrappedParseResult<Version> {
+    return this.#parse(this.#requireLoadedModule('parseSync'), sql);
+  }
+
+  #parse(module: MainModule<Version>, sql: string) {
     const sqlBytes = textEncoder.encode(sql);
     const sqlPtr = module._malloc(sqlBytes.length + 1); // +1 for null terminator
     module.HEAP8.set(sqlBytes, sqlPtr);
@@ -139,7 +168,7 @@ export class PgParser<Version extends SupportedVersion = 17> {
     module._free(sqlPtr);
 
     try {
-      return await this.#parsePgQueryParseResult(resultPtr);
+      return this.#parsePgQueryParseResult(module, resultPtr);
     } finally {
       module._free_parse_result(resultPtr);
     }
@@ -148,11 +177,10 @@ export class PgParser<Version extends SupportedVersion = 17> {
   /**
    * Parses a PgQueryParseResult struct from a pointer
    */
-  async #parsePgQueryParseResult(
+  #parsePgQueryParseResult(
+    module: MainModule<Version>,
     resultPtr: number
-  ): Promise<WrappedParseResult<Version>> {
-    const module = await this.#module;
-
+  ): WrappedParseResult<Version> {
     if (!resultPtr) {
       throw new Error('result pointer is null (protobuf to json failed)');
     }
@@ -171,7 +199,7 @@ export class PgParser<Version extends SupportedVersion = 17> {
       : undefined;
 
     const error = errorPtr
-      ? await this.#parsePgQueryError(errorPtr)
+      ? this.#parsePgQueryError(module, errorPtr)
       : undefined;
 
     if (error) {
@@ -225,8 +253,24 @@ export class PgParser<Version extends SupportedVersion = 17> {
   async deparse(
     input: ParseResult<Version> | Node<Version>
   ): Promise<WrappedDeparseResult> {
-    const module = await this.#module;
+    return this.#deparse(await this.#module, input);
+  }
 
+  /**
+   * Synchronous version of `deparse()`.
+   *
+   * @throws If called before `ready` has resolved.
+   */
+  deparseSync(
+    input: ParseResult<Version> | Node<Version>
+  ): WrappedDeparseResult {
+    return this.#deparse(this.#requireLoadedModule('deparseSync'), input);
+  }
+
+  #deparse(
+    module: MainModule<Version>,
+    input: ParseResult<Version> | Node<Version>
+  ): WrappedDeparseResult {
     // Node wrappers always have a single PascalCase key (e.g. 'SelectStmt'),
     // never 'stmts' or 'version', so this safely distinguishes the two.
     const isParseResult = 'stmts' in input || 'version' in input;
@@ -251,7 +295,7 @@ export class PgParser<Version extends SupportedVersion = 17> {
       const queryPtr = module.getValue(deparseResultPtr, 'i32');
       const errorPtr = module.getValue(deparseResultPtr + 4, 'i32');
       const error = errorPtr
-        ? await this.#parseDeparseError(errorPtr)
+        ? this.#parseDeparseError(module, errorPtr)
         : undefined;
 
       if (error) {
@@ -291,9 +335,7 @@ export class PgParser<Version extends SupportedVersion = 17> {
    * } PgQueryError;
    * ```
    */
-  async #readPgQueryError(errorPtr: number) {
-    const module = await this.#module;
-
+  #readPgQueryError(module: MainModule<Version>, errorPtr: number) {
     const messagePtr = module.getValue(errorPtr, 'i32');
     const fileNamePtr = module.getValue(errorPtr + 8, 'i32');
     const cursorpos = module.getValue(errorPtr + 16, 'i32');
@@ -309,9 +351,11 @@ export class PgParser<Version extends SupportedVersion = 17> {
     return { message, fileName, position };
   }
 
-  async #parsePgQueryError(errorPtr: number) {
-    const { message, fileName, position } =
-      await this.#readPgQueryError(errorPtr);
+  #parsePgQueryError(module: MainModule<Version>, errorPtr: number) {
+    const { message, fileName, position } = this.#readPgQueryError(
+      module,
+      errorPtr
+    );
     const type: ParseErrorType = fileName
       ? getParseErrorType(fileName)
       : 'unknown';
@@ -323,8 +367,8 @@ export class PgParser<Version extends SupportedVersion = 17> {
    * Only reads the message field since deparse errors don't have
    * meaningful position or type information.
    */
-  async #parseDeparseError(errorPtr: number) {
-    const { message } = await this.#readPgQueryError(errorPtr);
+  #parseDeparseError(module: MainModule<Version>, errorPtr: number) {
+    const { message } = this.#readPgQueryError(module, errorPtr);
     return new DeparseError(message);
   }
 
@@ -335,8 +379,19 @@ export class PgParser<Version extends SupportedVersion = 17> {
    * byte offsets, and keyword classification.
    */
   async scan(sql: string): Promise<WrappedScanResult> {
-    const module = await this.#module;
+    return this.#scan(await this.#module, sql);
+  }
 
+  /**
+   * Synchronous version of `scan()`.
+   *
+   * @throws If called before `ready` has resolved.
+   */
+  scanSync(sql: string): WrappedScanResult {
+    return this.#scan(this.#requireLoadedModule('scanSync'), sql);
+  }
+
+  #scan(module: MainModule<Version>, sql: string): WrappedScanResult {
     const sqlBytes = textEncoder.encode(sql);
     const sqlPtr = module._malloc(sqlBytes.length + 1);
     module.HEAP8.set(sqlBytes, sqlPtr);
@@ -356,7 +411,7 @@ export class PgParser<Version extends SupportedVersion = 17> {
       const errorPtr = module.getValue(resultPtr + 8, 'i32');
 
       if (errorPtr) {
-        const error = await this.#parseScanError(errorPtr);
+        const error = this.#parseScanError(module, errorPtr);
         return { tokens: undefined, error };
       }
 
@@ -384,9 +439,11 @@ export class PgParser<Version extends SupportedVersion = 17> {
     }
   }
 
-  async #parseScanError(errorPtr: number) {
-    const { message, fileName, position } =
-      await this.#readPgQueryError(errorPtr);
+  #parseScanError(module: MainModule<Version>, errorPtr: number) {
+    const { message, fileName, position } = this.#readPgQueryError(
+      module,
+      errorPtr
+    );
     const type: ScanErrorType = fileName
       ? (getParseErrorType(fileName) === 'syntax' ? 'syntax' : 'unknown')
       : 'unknown';

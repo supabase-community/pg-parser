@@ -106,6 +106,21 @@ const parser = new PgParser();
   const parser = new PgParser({ version: 15 }); // Use Postgres 15 parser
   ```
 
+#### Synchronous methods
+
+`parse()`, `deparse()` and `scan()` return a `Promise` because the WASM module loads asynchronously. Once `parser.ready` has resolved, `parseSync()`, `deparseSync()` and `scanSync()` return the same results without a `Promise`, for code that has to stay synchronous (compiler transforms, sort comparators, synchronous render steps):
+
+```typescript
+const parser = new PgParser();
+await parser.ready;
+
+const { tree } = parser.parseSync('SELECT 1');
+const { tokens } = parser.scanSync('SELECT 1');
+const { sql } = parser.deparseSync(tree);
+```
+
+They throw if called before `parser.ready` has resolved. Parse, deparse and scan errors are returned in the result, the same as the async methods.
+
 ### `parse()` method
 
 To parse a SQL query, use the `parse()` method:
