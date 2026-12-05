@@ -53,6 +53,13 @@ export class PgParser<Version extends SupportedVersion = 17> {
   #module: Promise<MainModule<Version>>;
 
   /**
+   * Token kind names by pointer. The names are static strings in the
+   * WASM module's data segment, so a pointer always maps to the same name
+   * for this instance's module.
+   */
+  #tokenKinds = new Map<Pointer, string>();
+
+  /**
    * Creates a new PgParser instance with the given options.
    */
   constructor({ version = 17 }: PgParserOptions<Version> = {}) {
@@ -369,9 +376,15 @@ export class PgParser<Version extends SupportedVersion = 17> {
         const namePtr = module.getValue(base + 8, 'i32');
         const kwKind = module.getValue(base + 12, 'i32');
 
+        let kind = this.#tokenKinds.get(namePtr);
+        if (kind === undefined) {
+          kind = readString(module.HEAP8, namePtr);
+          this.#tokenKinds.set(namePtr, kind);
+        }
+
         tokens.push({
-          kind: readString(module.HEAP8, namePtr),
-          text: textDecoder.decode(sqlBytes.slice(start, end)),
+          kind,
+          text: textDecoder.decode(sqlBytes.subarray(start, end)),
           start,
           end,
           keywordKind: KEYWORD_KINDS[kwKind] ?? 'none',

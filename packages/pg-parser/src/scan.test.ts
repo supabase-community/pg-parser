@@ -268,6 +268,16 @@ describe.each([15, 16, 17])('scanner (v%i)', (version) => {
     }
   });
 
+  it('returns the same tokens on repeated scans and across instances', async () => {
+    const first = await unwrapScanResult(pgParser.scan(sqlDump));
+    const second = await unwrapScanResult(pgParser.scan(sqlDump));
+    expect(second).toEqual(first);
+
+    const freshParser = new PgParser({ version }) as PgParser;
+    const fresh = await unwrapScanResult(freshParser.scan(sqlDump));
+    expect(fresh).toEqual(first);
+  });
+
   it('does not leak memory during repeated scan operations', async () => {
     // Warm up
     await unwrapScanResult(pgParser.scan('SELECT 1'));
