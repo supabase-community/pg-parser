@@ -12,6 +12,9 @@
   "main": "dist/index.cjs",
   "types": "dist/index.d.ts",
   "sideEffects": false,
+  "browser": {
+    "node:module": false
+  },
   "scripts": {
     "build": "pnpm build:wasm && pnpm build:js",
     "build:release": "pnpm build:wasm:release && pnpm build:js",
